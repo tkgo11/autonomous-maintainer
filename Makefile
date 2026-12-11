@@ -11,7 +11,8 @@ checksums:
 checksums-check:
 	python3 scripts/validate_checksums.py
 
-test: validate checksums-check
+test:
+	python3 -B -m pytest -p no:cacheprovider tests
 	bash tests/test_installers.sh
 	@if command -v pwsh >/dev/null 2>&1; then \
 		pwsh -NoLogo -NoProfile -NonInteractive -File tests/test_installers.ps1; \
