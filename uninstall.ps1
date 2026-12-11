@@ -84,9 +84,9 @@ function Uninstall-SkillVariant {
     $FirstName = $null
     $Frontmatter = [regex]::Match($Content, "(?s)\A---\r?\n(.*?)\r?\n---(?=\r?\n|\z)")
     if ($Frontmatter.Success) {
-        $NameMatch = [regex]::Match($Frontmatter.Groups[1].Value, '(?m)^name:\s*(.*?)\s*$')
-        if ($NameMatch.Success) {
-            $FirstName = $NameMatch.Groups[1].Value
+        $NameMatches = [regex]::Matches($Frontmatter.Groups[1].Value, '(?m)^name:[^\S\r\n]*(.*?)\s*$')
+        if ($NameMatches.Count -eq 1) {
+            $FirstName = $NameMatches[0].Groups[1].Value
             if ($FirstName.Length -ge 2 -and
                 ($FirstName[0] -eq '"' -or $FirstName[0] -eq "'") -and
                 $FirstName[-1] -eq $FirstName[0]) {
