@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
+TMP="$(CDPATH='' cd -- "$TMP" && pwd -P)"
 cleanup() { rm -rf -- "$TMP"; }
 trap cleanup EXIT
 
@@ -23,11 +24,19 @@ assert_package_removed() {
   local target_dir="$1"
   local rel
   for rel in SKILL.md agents/openai.yaml assets/icon.svg; do
-    [[ ! -e "$target_dir/$rel" ]] || {
+    [[ ! -e "$target_dir/$rel" && ! -L "$target_dir/$rel" ]] || {
       echo "managed package file survived uninstall: $target_dir/$rel" >&2
       exit 1
     }
   done
+}
+
+expect_failure() {
+  if "$@" > "$TMP/expected-failure.log" 2>&1; then
+    printf 'expected command to fail: %s\n' "$*" >&2
+    cat "$TMP/expected-failure.log" >&2
+    exit 1
+  fi
 }
 
 # Bot-managed CI configuration is not a distributable skill artifact.
@@ -116,6 +125,15 @@ export HOME="$TMP/home"
 export CODEX_HOME="$HOME/.codex"
 mkdir -p "$HOME"
 
+for operation in install uninstall; do
+  expect_failure bash "$ROOT/$operation.sh" --variant '../standalone' --dry-run
+  TRAVERSAL_PROJECT="$TMP/traversal-project"
+  mkdir -p "$TRAVERSAL_PROJECT/child"
+  expect_failure bash "$ROOT/$operation.sh" --scope project \
+    --project-dir "$TRAVERSAL_PROJECT/child/.." --dry-run
+  [[ ! -e "$TRAVERSAL_PROJECT/.codex" ]]
+done
+
 bash "$ROOT/install.sh" --scope user
 USER_DIR="$HOME/.codex/skills/autonomous-maintainer"
 USER_FILE="$USER_DIR/SKILL.md"
@@ -128,13 +146,13 @@ assert_package "$ROOT/standalone" "$STANDALONE_USER_DIR"
 bash "$ROOT/install.sh" --variant standalone --scope user
 
 printf '\n# local modification\n' >> "$USER_FILE"
-if bash "$ROOT/install.sh" --scope user >/dev/null 2>&1; then
-  echo 'expected non-forced overwrite to fail' >&2
-  exit 1
-fi
-bash "$ROOT/install.sh" --scope user --force
-assert_package "$ROOT" "$USER_DIR"
-find "$USER_DIR" -maxdepth 1 -name 'SKILL.md.backup-*' | grep -q .
+cp "$USER_FILE" "$TMP/local-skill"
+expect_failure bash "$ROOT/install.sh" --scope user
+expect_failure bash "$ROOT/install.sh" --scope user --force
+cmp "$TMP/local-skill" "$USER_FILE"
+cmp "$ROOT/agents/openai.yaml" "$USER_DIR/agents/openai.yaml"
+cmp "$ROOT/assets/icon.svg" "$USER_DIR/assets/icon.svg"
+[[ -z "$(find "$USER_DIR" -maxdepth 1 -name 'SKILL.md.backup-*' -print)" ]]
 
 LEGACY_PROJECT="$TMP/legacy-project"
 mkdir -p "$LEGACY_PROJECT/.codex/skills/autonomous-maintainer-standalone"
@@ -199,9 +217,12 @@ STANDALONE_PROJECT_DIR="$PROJECT/.codex/skills/autonomous-maintainer-standalone"
 assert_package "$ROOT/standalone" "$STANDALONE_PROJECT_DIR"
 
 printf 'keep me\n' > "$STANDALONE_PROJECT_DIR/user-note.txt"
-bash "$ROOT/uninstall.sh" --variant standalone --scope project --project-dir "$PROJECT" --yes
+mkdir "$STANDALONE_PROJECT_DIR/assets/user-drafts"
+bash "$ROOT/uninstall.sh" --variant standalone --scope project --project-dir "$PROJECT" --yes > "$TMP/unexpected-file.log" 2>&1
 assert_package_removed "$STANDALONE_PROJECT_DIR"
 [[ -f "$STANDALONE_PROJECT_DIR/user-note.txt" ]]
+[[ -d "$STANDALONE_PROJECT_DIR/assets/user-drafts" ]]
+grep -Fq 'user-note.txt' "$TMP/unexpected-file.log"
 
 bash "$ROOT/uninstall.sh" --scope project --project-dir "$PROJECT" --yes
 assert_package_removed "$PROJECT_DIR"
@@ -209,9 +230,14 @@ assert_package_removed "$PROJECT_DIR"
 bash "$ROOT/uninstall.sh" --variant standalone --scope user --yes
 assert_package_removed "$STANDALONE_USER_DIR"
 
+expect_failure bash "$ROOT/uninstall.sh" --scope user --yes
+cmp "$TMP/local-skill" "$USER_FILE"
+[[ ! -e "$USER_DIR/agents/openai.yaml" && ! -e "$USER_DIR/assets/icon.svg" ]]
+# Restore the release bytes, then verify repeated uninstall is harmless.
+cp "$ROOT/SKILL.md" "$USER_FILE"
+bash "$ROOT/uninstall.sh" --scope user --yes
 bash "$ROOT/uninstall.sh" --scope user --yes
 assert_package_removed "$USER_DIR"
-# A forced-install backup remains intentionally, so the directory may remain.
 
 # Invalid scope and missing project directories must fail cleanly.
 if bash "$ROOT/install.sh" --scope invalid >/dev/null 2>&1; then
@@ -272,14 +298,15 @@ if bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/mismatch-projec
 fi
 [[ -f "$MISMATCH_DIR/SKILL.md" ]]
 
-# A quoted frontmatter name still identifies the skill for uninstall.
+# A valid but edited skill remains, while independently verified files are removed.
 QUOTED_DIR="$TMP/quoted-project/.codex/skills/autonomous-maintainer"
 mkdir -p "$QUOTED_DIR/agents" "$QUOTED_DIR/assets"
 sed 's/^name: autonomous-maintainer$/name: "autonomous-maintainer"/' "$ROOT/SKILL.md" > "$QUOTED_DIR/SKILL.md"
 cp "$ROOT/agents/openai.yaml" "$QUOTED_DIR/agents/openai.yaml"
 cp "$ROOT/assets/icon.svg" "$QUOTED_DIR/assets/icon.svg"
-bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/quoted-project" --yes
-assert_package_removed "$QUOTED_DIR"
+expect_failure bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/quoted-project" --yes
+grep -Fxq 'name: "autonomous-maintainer"' "$QUOTED_DIR/SKILL.md"
+[[ ! -e "$QUOTED_DIR/agents/openai.yaml" && ! -e "$QUOTED_DIR/assets/icon.svg" ]]
 
 # An unclosed quoted name is refused (validator requires a matched pair).
 UNCLOSED_QUOTE_DIR="$TMP/unclosed-quote-project/.codex/skills/autonomous-maintainer"
@@ -303,12 +330,12 @@ if bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/unclosed-fence-
 fi
 [[ -f "$UNOPENED_DIR/SKILL.md" ]]
 
-# A CRLF-written skill still identifies correctly for uninstall.
+# A CRLF-written skill with the correct name is still a different file.
 CRLF_DIR="$TMP/crlf-project/.codex/skills/autonomous-maintainer"
 mkdir -p "$CRLF_DIR"
 printf -- '---\r\nname: autonomous-maintainer\r\ndescription: x\r\n---\r\n' > "$CRLF_DIR/SKILL.md"
-bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/crlf-project" --yes >/dev/null
-[[ ! -e "$CRLF_DIR/SKILL.md" ]]
+expect_failure bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/crlf-project" --yes
+[[ -f "$CRLF_DIR/SKILL.md" ]]
 
 # A closing fence with trailing content is refused.
 DASH_EXTRA_DIR="$TMP/dash-extra-project/.codex/skills/autonomous-maintainer"
@@ -340,21 +367,22 @@ if bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/upper-project" 
 fi
 [[ -f "$UPPER_DIR/SKILL.md" ]]
 
-# A FIFO at a managed path is not a regular file: uninstall reports it
-# not-installed and install refuses, without blocking on the pipe.
+# A FIFO at a managed path is refused without opening or removing the pipe.
 FIFO_DIR="$TMP/fifo-project/.codex/skills/autonomous-maintainer"
 mkdir -p "$FIFO_DIR"
 mkfifo "$FIFO_DIR/SKILL.md"
-timeout 30 bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/fifo-project" --yes > "$TMP/fifo-uninstall.log" 2>&1
-grep -q 'not installed' "$TMP/fifo-uninstall.log"
-if timeout 30 bash "$ROOT/install.sh" --scope project --project-dir "$TMP/fifo-project" >/dev/null 2>&1; then
-  echo 'expected install over a FIFO managed path to fail' >&2
-  exit 1
-fi
+for operation in install uninstall; do
+  result=0
+  timeout 30 bash "$ROOT/$operation.sh" --scope project --project-dir "$TMP/fifo-project" --dry-run > "$TMP/fifo-$operation.log" 2>&1 || result=$?
+  if [[ "$result" != 1 ]]; then
+    printf 'expected %s to refuse a FIFO without timing out, got %s\n' "$operation" "$result" >&2
+    cat "$TMP/fifo-$operation.log" >&2
+    exit 1
+  fi
+done
 [[ -p "$FIFO_DIR/SKILL.md" ]]
 
-# --variant both fails fast when one variant cannot be installed, leaving
-# the earlier variant's result intact.
+# Preflight covers both variants before creating either package.
 PARTIAL_PROJECT="$TMP/partial-project"
 mkdir -p "$PARTIAL_PROJECT/.codex/skills"
 touch "$PARTIAL_PROJECT/.codex/skills/autonomous-maintainer-standalone"
@@ -362,7 +390,67 @@ if bash "$ROOT/install.sh" --variant both --scope project --project-dir "$PARTIA
   echo 'expected --variant both to fail on a file-blocked variant' >&2
   exit 1
 fi
-[[ -f "$PARTIAL_PROJECT/.codex/skills/autonomous-maintainer/SKILL.md" ]]
+[[ ! -e "$PARTIAL_PROJECT/.codex/skills/autonomous-maintainer" ]]
+[[ -f "$PARTIAL_PROJECT/.codex/skills/autonomous-maintainer-standalone" ]]
+
+# Corrupt release inputs are rejected by both commands before changing a package.
+PACKAGE="$TMP/release-package"
+MANIFEST_PROJECT="$TMP/manifest-project"
+mkdir -p "$PACKAGE" "$MANIFEST_PROJECT"
+cp -R "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/SKILL.md" \
+  "$ROOT/agents" "$ROOT/assets" "$ROOT/scripts" "$PACKAGE/"
+bash "$ROOT/install.sh" --scope project --project-dir "$MANIFEST_PROJECT"
+for manifest_case in missing wrong duplicate; do
+  REJECTED_PROJECT="$TMP/manifest-$manifest_case"
+  mkdir -p "$REJECTED_PROJECT"
+  case "$manifest_case" in
+    missing) awk '$2 != "./agents/openai.yaml"' "$ROOT/CHECKSUMS.txt" ;;
+    wrong) awk '$2 == "./agents/openai.yaml" {$1 = sprintf("%064d ", 0)} 1' "$ROOT/CHECKSUMS.txt" ;;
+    duplicate) cat "$ROOT/CHECKSUMS.txt"; awk '$2 == "./agents/openai.yaml"' "$ROOT/CHECKSUMS.txt" ;;
+  esac > "$PACKAGE/CHECKSUMS.txt"
+  expect_failure bash "$PACKAGE/install.sh" --scope project --project-dir "$REJECTED_PROJECT"
+  [[ ! -e "$REJECTED_PROJECT/.codex" ]]
+  expect_failure bash "$PACKAGE/uninstall.sh" --scope project --project-dir "$MANIFEST_PROJECT" --yes
+  assert_package "$ROOT" "$MANIFEST_PROJECT/.codex/skills/autonomous-maintainer"
+done
+
+# Simulate a publish I/O failure after files from both variants are visible.
+ROLLBACK_PROJECT="$TMP/rollback-project"
+SHIM_DIR="$TMP/commands"
+mkdir -p "$ROLLBACK_PROJECT" "$SHIM_DIR"
+cat > "$SHIM_DIR/ln" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${2##*/}" == openai.yaml && "$3" == */autonomous-maintainer-standalone/agents/ ]]; then
+  [[ -f "$ROLLBACK_SKILLS/autonomous-maintainer/assets/icon.svg" ]]
+  [[ -f "$ROLLBACK_SKILLS/autonomous-maintainer-standalone/SKILL.md" ]]
+  printf 'publish failed after both variants started\n' > "$ROLLBACK_MARKER"
+  exit 73
+fi
+exec "$REAL_LN" "$@"
+SH
+chmod +x "$SHIM_DIR/ln"
+ROLLBACK_SKILLS="$ROLLBACK_PROJECT/.codex/skills"
+expect_failure env PATH="$SHIM_DIR:$PATH" REAL_LN="$(command -v ln)" \
+  ROLLBACK_SKILLS="$ROLLBACK_SKILLS" ROLLBACK_MARKER="$TMP/rollback-marker" \
+  bash "$ROOT/install.sh" --variant both --scope project --project-dir "$ROLLBACK_PROJECT"
+[[ -f "$TMP/rollback-marker" && ! -e "$ROLLBACK_PROJECT/.codex" ]]
+bash "$ROOT/install.sh" --variant both --scope project --project-dir "$ROLLBACK_PROJECT"
+assert_package "$ROOT" "$ROLLBACK_SKILLS/autonomous-maintainer"
+assert_package "$ROOT/standalone" "$ROLLBACK_SKILLS/autonomous-maintainer-standalone"
+
+# A busy root prevents changes and its existing lock survives both commands.
+LOCKED_PROJECT="$TMP/locked-project"
+mkdir -p "$LOCKED_PROJECT"
+bash "$ROOT/install.sh" --scope project --project-dir "$LOCKED_PROJECT"
+LOCKED_SKILLS="$LOCKED_PROJECT/.codex/skills"
+LOCKED_DIR="$LOCKED_SKILLS/autonomous-maintainer"
+printf 'existing lock\n' > "$LOCKED_SKILLS/.autonomous-maintainer.lock"
+expect_failure bash "$ROOT/install.sh" --variant both --scope project --project-dir "$LOCKED_PROJECT"
+expect_failure bash "$ROOT/uninstall.sh" --yes --scope project --project-dir "$LOCKED_PROJECT"
+[[ "$(cat "$LOCKED_SKILLS/.autonomous-maintainer.lock")" == 'existing lock' ]]
+assert_package "$ROOT" "$LOCKED_DIR"
+[[ ! -e "$LOCKED_SKILLS/autonomous-maintainer-standalone" ]]
 
 # --variant both installs and uninstalls each variant in one pass.
 BOTH_PROJECT="$TMP/both-project"
@@ -370,7 +458,14 @@ mkdir -p "$BOTH_PROJECT"
 bash "$ROOT/install.sh" --variant both --scope project --project-dir "$BOTH_PROJECT"
 assert_package "$ROOT" "$BOTH_PROJECT/.codex/skills/autonomous-maintainer"
 assert_package "$ROOT/standalone" "$BOTH_PROJECT/.codex/skills/autonomous-maintainer-standalone"
+BOTH_SKILL="$BOTH_PROJECT/.codex/skills/autonomous-maintainer/SKILL.md"
+touch -t 200101010000 "$BOTH_SKILL"
+touch -t 200201010000 "$TMP/mtime-reference"
 bash "$ROOT/install.sh" --variant both --scope project --project-dir "$BOTH_PROJECT" >/dev/null
+[[ "$BOTH_SKILL" -ot "$TMP/mtime-reference" ]]
+# The remaining files keep their own checksum ownership when SKILL.md is missing.
+rm -- "$BOTH_SKILL"
+bash "$ROOT/uninstall.sh" --variant both --scope project --project-dir "$BOTH_PROJECT" --yes >/dev/null
 bash "$ROOT/uninstall.sh" --variant both --scope project --project-dir "$BOTH_PROJECT" --yes >/dev/null
 assert_package_removed "$BOTH_PROJECT/.codex/skills/autonomous-maintainer"
 assert_package_removed "$BOTH_PROJECT/.codex/skills/autonomous-maintainer-standalone"

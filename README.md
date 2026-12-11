@@ -37,7 +37,7 @@ It does **not** force-push, merge, deploy, release, publish, expose secrets, ove
 
 - Codex with custom skill support
 - Git
-- Bash on Linux/macOS, or PowerShell on Windows
+- Bash on Linux/macOS, or PowerShell 7 on Windows
 - Python 3 recommended for installation-time structural validation
 - Oh My Codex only when using the OMX variant
 - Git hosting credentials only when remote branch or pull-request delivery is requested
@@ -338,6 +338,21 @@ Windows PowerShell:
 
 User scope installs under `${CODEX_HOME:-$HOME/.codex}/skills`. Project scope installs under `<repository>/.codex/skills`.
 
+### Managed files and ownership
+
+Both platforms use the same fixed paths under the selected `skills` root. A `both` invocation selects both rows.
+
+| Variant | Source directory in the checkout | Directory under the `skills` root | Managed files relative to each directory |
+|---|---|---|---|
+| `omx` | Repository root | `autonomous-maintainer` | `SKILL.md`, `agents/openai.yaml`, `assets/icon.svg` |
+| `standalone` | `standalone/` | `autonomous-maintainer-standalone` | `SKILL.md`, `agents/openai.yaml`, `assets/icon.svg` |
+
+Run the installers and uninstallers from a trusted release checkout. Both verify the selected source files against `CHECKSUMS.txt` in that checkout before making changes. An existing file is eligible for removal or replacement only when its destination is in the table, the corresponding source is listed in the manifest, and the installed bytes match the recorded SHA-256. The release manifest also covers other distributable files.
+
+The scripts reject parent traversal (`..`) and symbolic links or Windows reparse points in installation paths. Write operations use a temporary `.autonomous-maintainer.lock` file under the `skills` root to serialize operations on that root. Preview operations leave the filesystem untouched. After an abrupt termination, check for an active operation before clearing any leftover lock or staging paths. The Bash scripts require a filesystem that supports hard links for exclusive lock creation and publication.
+
+Installation creates missing parent directories and stages the verified package files before publishing them. Bash stages under `.autonomous-maintainer.stage.*` in the selected `skills` root. PowerShell uses adjacent `.autonomous-maintainer-*.tmp` files in the selected skill directory and its managed subdirectories. Matching installed files are left in place. Any conflicting file is reported and blocks the whole invocation, including when both variants are selected. If publication fails, the installer rolls back the matching files it published and prunes empty directories it created.
+
 ### Preview installation
 
 ```bash
@@ -350,19 +365,9 @@ bash ./install.sh --variant standalone --scope user --dry-run
 
 ### Update
 
-Pull the latest repository version and reinstall with replacement enabled. The installer validates the complete package, adds missing managed metadata/assets during legacy upgrades, creates timestamped backups for conflicting managed files, performs per-file atomic replacement, and verifies every installed file.
+Reinstalling the same release fills in missing managed files, including metadata and assets for a matching SKILL-only installation. `--force` and `-Force` are deprecated compatibility flags. The same ownership checks apply when either flag is passed.
 
-```bash
-git pull --ff-only
-bash ./install.sh --variant standalone --scope user --force
-```
-
-```powershell
-git pull --ff-only
-.\install.ps1 -Variant standalone -Scope user -Force
-```
-
-Replace `standalone` with `omx` when updating the OMX variant.
+When updating to a release with different file contents, first uninstall from a trusted checkout of the currently installed release using its checksum-based uninstaller. For releases that predate checksum-based uninstall, compare each installed regular file in the table against that release's trusted `CHECKSUMS.txt` and remove the verified files manually. Keep any local edits or unverifiable files for review. Then run the new release's installer for the same variant and scope.
 
 ### Uninstall
 
@@ -384,9 +389,9 @@ Windows PowerShell:
 .\uninstall.ps1 -Variant both -Scope user
 ```
 
-The PowerShell uninstaller prompts for confirmation; pass `-Confirm:$false` for non-interactive removal.
+The PowerShell uninstaller prompts for confirmation. Pass `-Confirm:$false` for non-interactive removal, or use `-DryRun` or `-WhatIf` to preview.
 
-The uninstallers verify the installed skill identity, remove only the managed `SKILL.md`, metadata, and icon, and preserve backups or unexpected files instead of deleting the entire directory blindly.
+Uninstall checks each managed file independently, including metadata and assets when `SKILL.md` is missing or changed. It removes matching files, reports any managed path it cannot verify, and returns an error when such paths are present. It preserves changed files, backups, other user files, and existing directories. Running it again after successful removal reports that the skill is absent.
 
 ## Repository layout
 
@@ -414,7 +419,7 @@ The uninstallers verify the installed skill identity, remove only the managed `S
 └── VERSION
 ```
 
-The core workflow remains in the selected `SKILL.md`; installers also deploy `agents/openai.yaml` and `assets/icon.svg` so current Codex surfaces can display and invoke the skill with native metadata. Existing SKILL-only installations are upgraded by adding missing managed files without requiring `--force` when the existing skill content already matches. Both installers and uninstallers refuse symlinked `.codex` (project scope) or `skills` root directories to prevent redirected writes or removals outside the selected installation location.
+The core workflow is in the selected `SKILL.md`. The managed `agents/openai.yaml` and `assets/icon.svg` provide native Codex display and invocation metadata.
 
 ## Development
 
