@@ -11,19 +11,21 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
-      - name: Validate skill variants
-        run: make validate
-      - name: Verify package checksum coverage
-        run: python3 scripts/validate_checksums.py
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements-test.txt
       - name: Lint shell scripts
         run: shellcheck install.sh uninstall.sh tests/test_installers.sh
-      - name: Test installers
-        run: bash tests/test_installers.sh
-      - name: Test PowerShell installers on Linux
-        shell: pwsh
-        run: ./tests/test_installers.ps1
+      - name: Run test suite
+        run: make test
 
   validate-powershell:
     runs-on: windows-latest
