@@ -272,6 +272,28 @@ if bash "$ROOT/uninstall.sh" --scope project --project-dir "$TMP/mismatch-projec
 fi
 [[ -f "$MISMATCH_DIR/SKILL.md" ]]
 
+# Duplicate frontmatter names are refused before any managed file is removed.
+for variant in omx standalone; do
+  DUPLICATE_SOURCE="$ROOT"
+  DUPLICATE_NAME=autonomous-maintainer
+  if [[ "$variant" == standalone ]]; then
+    DUPLICATE_SOURCE="$ROOT/standalone"
+    DUPLICATE_NAME=autonomous-maintainer-standalone
+  fi
+  DUPLICATE_FIXTURE="$TMP/duplicate-$variant-fixture"
+  DUPLICATE_PROJECT="$TMP/duplicate-$variant-project"
+  DUPLICATE_DIR="$DUPLICATE_PROJECT/.codex/skills/$DUPLICATE_NAME"
+  mkdir -p "$DUPLICATE_FIXTURE" "$DUPLICATE_DIR"
+  cp -R "$DUPLICATE_SOURCE/agents" "$DUPLICATE_SOURCE/assets" "$DUPLICATE_FIXTURE"
+  printf '%s\n' '---' "name: $DUPLICATE_NAME" 'name: other-skill' '---' > "$DUPLICATE_FIXTURE/SKILL.md"
+  cp -R "$DUPLICATE_FIXTURE/." "$DUPLICATE_DIR"
+  if bash "$ROOT/uninstall.sh" --variant "$variant" --scope project --project-dir "$DUPLICATE_PROJECT" --yes >/dev/null 2>&1; then
+    echo "expected duplicate skill identities to be refused for $variant" >&2
+    exit 1
+  fi
+  assert_package "$DUPLICATE_FIXTURE" "$DUPLICATE_DIR"
+done
+
 # A quoted frontmatter name still identifies the skill for uninstall.
 QUOTED_DIR="$TMP/quoted-project/.codex/skills/autonomous-maintainer"
 mkdir -p "$QUOTED_DIR/agents" "$QUOTED_DIR/assets"

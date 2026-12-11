@@ -220,6 +220,28 @@ try {
         throw 'Uninstaller removed a mismatched skill'
     }
 
+    # Duplicate frontmatter names are refused before any managed file is removed.
+    foreach ($Variant in @('omx', 'standalone')) {
+        $DuplicateSource = $Root
+        $DuplicateName = 'autonomous-maintainer'
+        if ($Variant -eq 'standalone') {
+            $DuplicateSource = $StandaloneSource
+            $DuplicateName = 'autonomous-maintainer-standalone'
+        }
+        $DuplicateFixture = Join-Path $Temp "duplicate-$Variant-fixture"
+        $DuplicateProject = Join-Path $Temp "duplicate-$Variant-project"
+        $DuplicateDir = Join-Path $DuplicateProject ".codex/skills/$DuplicateName"
+        New-Item -ItemType Directory -Path $DuplicateFixture, $DuplicateDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $DuplicateSource 'agents'), (Join-Path $DuplicateSource 'assets') -Destination $DuplicateFixture -Recurse
+        @('---', "name: $DuplicateName", 'name: other-skill', '---') |
+            Set-Content -LiteralPath (Join-Path $DuplicateFixture 'SKILL.md')
+        Copy-Item -LiteralPath (Get-ChildItem -LiteralPath $DuplicateFixture).FullName -Destination $DuplicateDir -Recurse
+        Invoke-PwshFile -File $Uninstall -ScriptArgs @(
+            '-Variant', $Variant, '-Scope', 'project', '-ProjectDir', $DuplicateProject, '-Confirm:$false'
+        ) -ExpectFailure
+        Assert-Package -SourceDir $DuplicateFixture -TargetDir $DuplicateDir
+    }
+
     # A quoted frontmatter name still identifies the skill for uninstall.
     $QuotedDir = Join-Path $Temp 'quoted-project/.codex/skills/autonomous-maintainer'
     New-Item -ItemType Directory -Path (Join-Path $QuotedDir 'agents'), (Join-Path $QuotedDir 'assets') -Force | Out-Null

@@ -117,8 +117,8 @@ uninstall_variant() {
     { sub(/\r$/, "") }
     NR == 1 { if ($0 != "---") exit; next }
     /^---$/ { closed = 1; exit }
-    !done && sub(/^name:[[:space:]]*/, "") { name = $0; done = 1 }
-    END { if (closed) print name }
+    sub(/^name:[[:space:]]*/, "") { name = $0; name_count++ }
+    END { if (closed && name_count == 1) print name }
   ' "$target_file")"
   first_name="${first_name%"${first_name##*[![:space:]]}"}"
   if [[ ${#first_name} -ge 2 ]]; then
