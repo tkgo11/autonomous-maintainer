@@ -416,6 +416,8 @@ The uninstallers verify the installed skill identity, remove only the managed `S
 
 The core workflow remains in the selected `SKILL.md`; installers also deploy `agents/openai.yaml` and `assets/icon.svg` so current Codex surfaces can display and invoke the skill with native metadata. Existing SKILL-only installations are upgraded by adding missing managed files without requiring `--force` when the existing skill content already matches. Both installers and uninstallers refuse symlinked `.codex` (project scope) or `skills` root directories to prevent redirected writes or removals outside the selected installation location.
 
+Both `install.sh` and `install.ps1` install those three files from the selected package; their corresponding uninstallers remove the same managed files after checking the skill name. The default OMX package has identity `autonomous-maintainer`; `--variant standalone` / `-Variant standalone` selects `standalone/` and identity `autonomous-maintainer-standalone`. Standalone uses built-in Codex capabilities without the OMX framework. These are intentionally distinct skills, not interchangeable copies. `CHECKSUMS.txt` contains separate entries for each package's three source files and for the installers, uninstallers, validators, and other tracked distribution files; it is not installed into either skill directory.
+
 ## Development
 
 Run all structural validation and installer tests:
@@ -426,7 +428,7 @@ make checksums-check
 make test
 ```
 
-`make validate` also checks that `VERSION`, `CHANGELOG.md`, and `README.md` agree on the current release version. `make test` runs the PowerShell installer suite as well when `pwsh` is available.
+`make validate` also checks that `VERSION`, `CHANGELOG.md`, and `README.md` agree on the current release version. `make test` runs the PowerShell installer suite and compares the two standalone installers when `pwsh` is available; CI requires that comparison. The parity test uses isolated homes and checks file hashes against the standalone manifest entries, identity, exit codes, conflict handling, and uninstall cleanup.
 
 Direct validation:
 

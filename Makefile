@@ -13,6 +13,7 @@ checksums-check:
 
 test: validate checksums-check
 	bash tests/test_installers.sh
+	python3 tests/test_standalone_parity.py
 	@if command -v pwsh >/dev/null 2>&1; then \
 		pwsh -NoLogo -NoProfile -NonInteractive -File tests/test_installers.ps1; \
 	else \
