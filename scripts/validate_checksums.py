@@ -19,6 +19,15 @@ REQUIRED_EXECUTABLE = {"install.sh", "uninstall.sh"}
 # integrity metadata while all distributable artifacts remain checksummed.
 NON_PACKAGE_FILES = {"renovate.json"}
 NON_PACKAGE_PREFIXES = (".github/",)
+# Files explicitly named in the documented release layout, independent of Git's index.
+DOCUMENTED_FILES = {
+    "SKILL.md", "agents/openai.yaml", "assets/icon.svg",
+    "standalone/SKILL.md", "standalone/agents/openai.yaml", "standalone/assets/icon.svg",
+    "install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1",
+    "scripts/validate_skill.py", "scripts/validate_checksums.py",
+    "scripts/validate_release.py", "Makefile", "CHANGELOG.md", "LICENSE.md", "VERSION",
+    "README.md",
+}
 LINE_RE = re.compile(r"^([0-9a-f]{64})  \./(.+)$")
 
 
@@ -88,6 +97,50 @@ def tracked_paths() -> list[str]:
     return paths
 
 
+def installer_files() -> set[str]:
+    """Read the installers' literal lists without executing either installer."""
+    patterns = {
+        "install.sh": r'^MANAGED_FILES=\(([^\n]*)\)$',
+        "install.ps1": r'^\$ManagedFiles = @\(([^\n]*)\)$',
+    }
+    lists = {}
+    for name, pattern in patterns.items():
+        try:
+            content = (ROOT / name).read_text(encoding="utf-8")
+        except OSError as exc:
+            fail(f"cannot read installer {name}: {exc}")
+        matches = re.findall(pattern, content, re.MULTILINE)
+        if len(matches) != 1:
+            fail(f"cannot parse managed file list in {name}")
+        body = matches[0]
+        token = r'"([^"\n]+)"' if name.endswith('.sh') else r"'([^'\n]+)'"
+        items = re.findall(token, body)
+        remainder = re.sub(token, '', body).replace(',', '').strip()
+        if not items or remainder or len(items) != len(set(items)):
+            fail(f"invalid managed file list in {name}")
+        if any(not valid_path(item) for item in items):
+            fail(f"invalid managed path in {name}")
+        lists[name] = set(items)
+    if lists["install.sh"] != lists["install.ps1"]:
+        fail("installer managed file lists disagree")
+    return lists["install.sh"]
+
+
+def valid_path(rel: str) -> bool:
+    return bool(rel) and "\\" not in rel and all(
+        part not in ("", ".", "..") for part in rel.split("/")
+    ) and not re.match(r"^[A-Za-z]:", rel)
+
+
+def required_paths(paths: list[str]) -> set[str]:
+    managed = installer_files()
+    required = DOCUMENTED_FILES | managed | {f"standalone/{p}" for p in managed}
+    missing = sorted(required - set(paths))
+    if missing:
+        fail("required release files are not tracked: " + ", ".join(missing))
+    return required
+
+
 def digest(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as handle:
@@ -113,6 +166,8 @@ def check(paths: list[str]) -> None:
         if not match:
             fail(f"malformed checksum line {number}: {line!r}")
         expected, rel = match.groups()
+        if not valid_path(rel):
+            fail(f"malformed checksum path on line {number}: {rel!r}")
         if rel in entries:
             fail(f"duplicate checksum entry: {rel}")
         if rel == SELF:
@@ -125,6 +180,16 @@ def check(paths: list[str]) -> None:
 
     tracked = set(paths)
     listed = set(entries)
+    managed = installer_files()
+    expected_managed = managed | {f"standalone/{p}" for p in managed}
+    manifest_managed = {
+        p for p in listed
+        if p in {"SKILL.md", "standalone/SKILL.md"}
+        or p.startswith(("agents/", "assets/", "standalone/agents/", "standalone/assets/"))
+    }
+    if manifest_managed != expected_managed:
+        fail("manifest and installer managed file sets disagree: " +
+             ", ".join(sorted(manifest_managed ^ expected_managed)))
     missing = sorted(tracked - listed)
     extra = sorted(listed - tracked)
     if missing:
@@ -151,6 +216,7 @@ def main() -> None:
     args = parser.parse_args()
 
     paths = tracked_paths()
+    required_paths(paths)
     if args.write:
         MANIFEST.write_text(render(paths), encoding="utf-8", newline="\n")
         print(f"wrote: {MANIFEST} ({len(paths)} files)")
