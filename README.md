@@ -45,8 +45,8 @@ It does **not** force-push, merge, deploy, release, publish, expose secrets, ove
 ### 2. Clone
 
 ```bash
-git clone https://github.com/tkgo11/codex-autonomous-maintainer.git
-cd codex-autonomous-maintainer
+git clone https://github.com/tkgo11/autonomous-maintainer.git
+cd autonomous-maintainer
 ```
 
 ### 3. Install
@@ -318,6 +318,15 @@ The skill never pushes to the default branch and never merges the PR.
 
 ## Installation scopes and management
 
+### Bash command options
+
+| Command | Options |
+|---|---|
+| `install.sh` | `--variant`, `--scope`, `--project-dir`, `--force`, `--dry-run`, `-h`, `--help` |
+| `uninstall.sh` | `--variant`, `--scope`, `--project-dir`, `--yes`, `--dry-run`, `-h`, `--help` |
+
+Both commands default to the `omx` variant and `user` scope. With `--scope project`, `--project-dir` defaults to the current directory. Pass `-h` or `--help` to print usage.
+
 ### Project-scoped installation
 
 Use project scope to make the skill available only inside one repository.
@@ -374,7 +383,7 @@ bash ./uninstall.sh --variant omx --scope user
 bash ./uninstall.sh --variant both --scope user
 ```
 
-Use `--yes` for non-interactive removal and `--dry-run` to preview it.
+The Bash commands above prompt for confirmation when a skill is installed. Use `--yes` when running without a terminal, and use `--dry-run` to preview removal.
 
 Windows PowerShell:
 
@@ -438,7 +447,9 @@ python3 scripts/validate_release.py
 
 Use `make checksums` after intentional package-file changes to regenerate `CHECKSUMS.txt`. CI verifies that every tracked distributable package file is included exactly once and every digest matches. GitHub Actions workflows under `.github/` and `renovate.json` are automation configuration, not distributable skill files, and are excluded so automated CI dependency updates do not require rewriting package integrity metadata.
 
-Convenience Make targets are also available for user and project installation and user-scope uninstallation.
+Convenience Make targets are also available for user and project installation and user-scope uninstallation. Project install targets require `PROJECT_DIR`, and uninstall targets prompt for confirmation.
+
+With pytest installed, run the README command tests directly with `python3 -m pytest tests/test_documented_commands.py`.
 
 ## Operational notes
 
