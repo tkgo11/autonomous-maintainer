@@ -4,6 +4,7 @@ validate:
 	python3 scripts/validate_skill.py SKILL.md
 	python3 scripts/validate_skill.py standalone/SKILL.md
 	python3 scripts/validate_release.py
+	python3 tests/test_release_archive.py
 
 checksums:
 	python3 scripts/validate_checksums.py --write
