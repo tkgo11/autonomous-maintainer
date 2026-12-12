@@ -12,6 +12,7 @@ checksums-check:
 	python3 scripts/validate_checksums.py
 
 test: validate checksums-check
+	python3 -m unittest discover -s tests -p test_version_metadata.py
 	bash tests/test_installers.sh
 	@if command -v pwsh >/dev/null 2>&1; then \
 		pwsh -NoLogo -NoProfile -NonInteractive -File tests/test_installers.ps1; \
