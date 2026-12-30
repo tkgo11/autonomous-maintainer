@@ -24,6 +24,8 @@ jobs:
       - name: Test PowerShell installers on Linux
         shell: pwsh
         run: ./tests/test_installers.ps1
+      - name: Compare standalone installers
+        run: python3 tests/test_standalone_parity.py --require-pwsh
 
   validate-powershell:
     runs-on: windows-latest
