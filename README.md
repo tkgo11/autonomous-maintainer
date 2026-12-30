@@ -440,7 +440,7 @@ python3 scripts/validate_release.py
 
 Use `make checksums` after intentional package-file changes to regenerate `CHECKSUMS.txt`. CI verifies that every tracked distributable package file is included exactly once and every digest matches. GitHub Actions workflows under `.github/` and `renovate.json` are automation configuration, not distributable skill files, and are excluded so automated CI dependency updates do not require rewriting package integrity metadata.
 
-Convenience Make targets are also available for user and project installation and user-scope uninstallation.
+Convenience Make targets support installation and uninstallation for both scopes: `install-user`, `uninstall-user`, `install-project`, and `uninstall-project`. Append `-standalone` or `-both` to select those variants; the default is OMX. Project targets require `PROJECT_DIR`, for example `make uninstall-project-both PROJECT_DIR="/path/to/project"`. Uninstall targets run without prompting.
 
 ## Operational notes
 
