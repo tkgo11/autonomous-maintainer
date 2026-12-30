@@ -15,6 +15,7 @@ checksums-check:
 	python3 scripts/validate_checksums.py
 
 test: validate checksums-check
+	python3 tests/test_ci_coverage.py
 	bash tests/test_installers.sh
 	python3 tests/test_standalone_parity.py
 	python3 tests/test_makefile_targets.py
