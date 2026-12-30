@@ -1,6 +1,7 @@
 .PHONY: validate checksums checksums-check test install-user install-user-standalone install-user-both install-project install-project-standalone install-project-both uninstall-user uninstall-user-standalone uninstall-user-both
 
 validate:
+	python3 tests/test_validate_skill.py
 	python3 scripts/validate_skill.py SKILL.md
 	python3 scripts/validate_skill.py standalone/SKILL.md
 	python3 scripts/validate_release.py

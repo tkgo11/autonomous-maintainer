@@ -87,29 +87,47 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
-def parse_frontmatter(text: str) -> dict[str, str]:
+def parse_frontmatter(text: str, path: Path) -> dict[str, str]:
+    def error(line: int, message: str) -> None:
+        fail(f"{path}:{line}: {message}")
+
     lines = text.splitlines()
     if not lines or lines[0] != "---":
-        fail("the first line must be the YAML frontmatter delimiter '---'")
+        error(1, "the first line must be the YAML frontmatter delimiter '---'")
     try:
         end = lines.index("---", 1)
     except ValueError:
-        fail("missing closing YAML frontmatter delimiter")
+        error(max(1, len(lines)), "missing closing YAML frontmatter delimiter")
 
     result: dict[str, str] = {}
     for line_no, line in enumerate(lines[1:end], start=2):
+        if "\t" in line:
+            error(line_no, "tabs are not allowed in frontmatter")
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         match = re.fullmatch(r"([A-Za-z0-9_-]+):\s*(.*)", line)
         if not match:
-            fail(f"unsupported or malformed frontmatter at line {line_no}: {line!r}")
+            error(line_no, "unsupported or malformed frontmatter; expected key: value")
         key, value = match.groups()
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        if value.startswith(('"', "'")):
+            if len(value) < 2 or value[-1] != value[0] or value[0] in value[1:-1]:
+                error(line_no, "unsupported or malformed quoted scalar")
             value = value[1:-1]
+        elif value.startswith(("&", "*", "!", "[", "{", "|", ">")):
+            error(line_no, "unsupported YAML scalar syntax")
         if key in result:
-            fail(f"duplicate frontmatter key: {key}")
+            error(line_no, f"duplicate frontmatter key: {key}")
+        if key not in {"name", "description"}:
+            error(line_no, f"unsupported frontmatter key: {key}")
+        if key == "name" and value not in SKILL_SPECS:
+            error(line_no, "unknown skill name")
+        if key == "description" and (not value.strip() or len(value) > 1024):
+            error(line_no, "description must be 1..1024 characters")
         result[key] = value
+    for key in ("name", "description"):
+        if key not in result:
+            error(end + 1, f"missing frontmatter key: {key}")
     return result
 
 
@@ -216,15 +234,15 @@ def validate(path: Path) -> None:
         fail(f"cannot read {path}: {exc}")
 
     if raw.startswith(b"\xef\xbb\xbf"):
-        fail("UTF-8 BOM is not allowed before frontmatter")
+        fail(f"{path}:1: UTF-8 BOM is not allowed before frontmatter")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        fail(f"file is not valid UTF-8: {exc}")
+        fail(f"{path}:{raw[:exc.start].count(bytes([10])) + 1}: file is not valid UTF-8: {exc}")
     if "\r\n" in text:
-        fail("use LF line endings")
+        fail(f"{path}:{text[:text.index(chr(13) + chr(10))].count(chr(10)) + 1}: use LF line endings")
 
-    frontmatter = parse_frontmatter(text)
+    frontmatter = parse_frontmatter(text, path)
     unexpected_keys = sorted(set(frontmatter) - {"name", "description"})
     if unexpected_keys:
         fail("unsupported frontmatter keys: " + ", ".join(unexpected_keys))
@@ -237,7 +255,7 @@ def validate(path: Path) -> None:
     spec = SKILL_SPECS[name]
     title = spec["title"]
     if len(re.findall(rf"(?m)^# {re.escape(title)}\s*$", text)) != 1:
-        fail(f"expected exactly one '# {title}' title")
+        fail(f"{path}:1: expected exactly one '# {title}' title")
 
     section_numbers = [
         int(number) for number in re.findall(r"(?m)^##\s+(\d+)\.\s+", text)
