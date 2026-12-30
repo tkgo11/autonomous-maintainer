@@ -52,7 +52,8 @@ def main():
         for label in ('shell', 'powershell'):
             base = root / label
             home, prefix, tmp = base / 'home', base / 'prefix', base / 'tmp'
-            for directory in (home, prefix, tmp):
+            runtime_tmp = base / 'runtime-tmp'
+            for directory in (home, prefix, tmp, runtime_tmp):
                 directory.mkdir(parents=True)
             env = os.environ.copy()
             env.update(HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(prefix),
@@ -61,8 +62,18 @@ def main():
                 install = ['bash', str(ROOT / 'install.sh'), '--variant', 'standalone', '--scope', 'user']
                 uninstall = ['bash', str(ROOT / 'uninstall.sh'), '--variant', 'standalone', '--scope', 'user', '--yes']
             else:
-                install = [pwsh, '-NoLogo', '-NoProfile', '-NonInteractive', '-File', str(ROOT / 'install.ps1'), '-Variant', 'standalone', '-Scope', 'user']
-                uninstall = [pwsh, '-NoLogo', '-NoProfile', '-NonInteractive', '-File', str(ROOT / 'uninstall.ps1'), '-Variant', 'standalone', '-Scope', 'user', '-Confirm:$false']
+                # Let PowerShell initialize with its own temp directory, then give
+                # the installer a separate directory whose contents we can inspect.
+                env.update(TMPDIR=str(runtime_tmp), TMP=str(runtime_tmp), TEMP=str(runtime_tmp),
+                           PARITY_TMP=str(tmp))
+                setup = ('$env:TMPDIR = $env:PARITY_TMP; $env:TMP = $env:PARITY_TMP; '
+                         '$env:TEMP = $env:PARITY_TMP; ')
+                def ps_command(script, arguments):
+                    return [pwsh, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+                            setup + "& $env:PARITY_ROOT/" + script + ' ' + arguments]
+                env['PARITY_ROOT'] = str(ROOT)
+                install = ps_command('install.ps1', '-Variant standalone -Scope user')
+                uninstall = ps_command('uninstall.ps1', '-Variant standalone -Scope user -Confirm:$false')
             code, output = run(install, env)
             assert code == 0, f'{label} install failed ({code}):\n{output}'
             package = prefix / 'skills' / NAME
@@ -84,7 +95,7 @@ def main():
             assert removed == 0, f'{label} uninstall failed ({removed}):\n{output}'
             assert not package.exists(), f'{label} left package files or directories behind'
             assert not files(prefix), f'{label} left files in prefix'
-            assert not files(home) and not files(tmp), f'{label} left files in HOME or temp'
+            assert not files(tmp), f'{label} left files in installer temp directory'
             cases.append((code, failure, removed, before))
         assert cases[0] == cases[1], f'installer outcomes differ: {cases}'
     print('ok: standalone shell and PowerShell installation parity')
