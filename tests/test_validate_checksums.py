@@ -74,6 +74,15 @@ class ManifestWriteTest(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(self.manifest.read_bytes(), content)
 
+    def test_new_manifest_respects_umask(self):
+        result = subprocess.run(
+            [sys.executable, str(self.root / "scripts" / SCRIPT.name), "--write"],
+            cwd=self.root, capture_output=True, text=True, check=False,
+            preexec_fn=lambda: os.umask(0o027),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.manifest.stat().st_mode & 0o777, 0o640)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -108,15 +108,19 @@ def write_manifest(content: str) -> None:
     try:
         if MANIFEST.is_symlink():
             fail("CHECKSUMS.txt must not be a symbolic link")
-        mode = stat.S_IMODE(MANIFEST.stat().st_mode) if MANIFEST.exists() else None
+        if MANIFEST.exists():
+            mode = stat.S_IMODE(MANIFEST.stat().st_mode)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", newline="\n", dir=MANIFEST.parent,
             prefix=".CHECKSUMS.txt.", delete=False,
         ) as handle:
             temporary = Path(handle.name)
             handle.write(content)
-        if mode is not None:
-            temporary.chmod(mode)
+        temporary.chmod(mode)
         if MANIFEST.is_symlink():
             fail("CHECKSUMS.txt must not be a symbolic link")
         os.replace(temporary, MANIFEST)
