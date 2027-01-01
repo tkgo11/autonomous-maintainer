@@ -3,6 +3,7 @@
 export PROJECT_DIR
 
 validate:
+	python3 tests/test_validate_release.py
 	python3 tests/test_validate_skill.py
 	python3 tests/test_skill_contract_parity.py
 	python3 scripts/validate_skill.py SKILL.md
