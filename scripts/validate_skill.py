@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REQUIRED_OPTIONS = {
@@ -247,8 +248,12 @@ def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
                 asset_text = asset_path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 fail(f"{asset_path}: unreadable SVG: {exc}")
-            if "<svg" not in asset_text or "</svg>" not in asset_text:
-                fail(f"{asset_path}: malformed SVG asset")
+            try:
+                root = ET.fromstring(asset_text)
+            except ET.ParseError as exc:
+                fail(f"{asset_path}: malformed SVG XML: {exc}")
+            if root.tag not in {"svg", "{http://www.w3.org/2000/svg}svg"}:
+                fail(f"{asset_path}: SVG root element must be svg in the SVG namespace or unqualified")
 
 
 def validate(path: Path) -> None:
