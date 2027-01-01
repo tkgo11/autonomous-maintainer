@@ -57,6 +57,25 @@ class FrontmatterTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
 
+    def test_invalid_metadata_structure(self):
+        metadata_path = self.directory / "agents/openai.yaml"
+        original = metadata_path.read_text(encoding="utf-8")
+        cases = {
+            "invalid mapping": original + "  broken entry\n",
+            "wrong indentation": original + "   stray: value\n",
+            "duplicate nested key": original + "  allow_implicit_invocation: false\n",
+            "incomplete collection": original.replace("  allow_implicit_invocation: true", "  allow_implicit_invocation: ["),
+            "interface scalar": original.replace("interface:\n", "interface: scalar\n", 1),
+            "policy scalar": original.replace("policy:\n", "policy: scalar\n", 1),
+        }
+        for label, metadata in cases.items():
+            with self.subTest(label=label):
+                metadata_path.write_text(metadata, encoding="utf-8")
+                result = self.run_validator(SOURCE)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(str(metadata_path), result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_valid_unicode_description_and_quoted_name(self):
         content = SOURCE.replace("name: autonomous-maintainer", 'name: "autonomous-maintainer"', 1)
         content = content.replace("Use OMX", "Use OMX — 日本語", 1)
