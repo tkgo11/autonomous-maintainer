@@ -325,6 +325,43 @@ try {
         }
     }
 
+    # Reject linked source components before touching either destination, including both mode.
+    foreach ($SourceVariant in @('omx', 'standalone')) {
+        foreach ($Component in @('SKILL.md', 'agents', 'assets', 'agents/openai.yaml', 'assets/icon.svg')) {
+            $Name = $SourceVariant + '-' + $Component.Replace('/', '-')
+            $Fixture = Join-Path $Temp ("source-" + $Name)
+            $ProjectFixture = Join-Path $Temp ("source-project-" + $Name)
+            $External = Join-Path $Temp ("source-external-" + $Name)
+            New-Item -ItemType Directory -Path $Fixture, $External, (Join-Path $ProjectFixture '.codex/skills/autonomous-maintainer') -Force | Out-Null
+            foreach ($Entry in @('install.ps1', 'scripts', 'agents', 'assets', 'standalone', 'SKILL.md')) {
+                Copy-Item -LiteralPath (Join-Path $Root $Entry) -Destination $Fixture -Recurse
+            }
+            $Source = if ($SourceVariant -eq 'standalone') { Join-Path $Fixture 'standalone' } else { $Fixture }
+            $Variant = if ($SourceVariant -eq 'standalone') { 'both' } else { 'omx' }
+            $Linked = Join-Path $Source $Component
+            $Target = Join-Path $External 'target'
+            Copy-Item -LiteralPath $Linked -Destination $Target -Recurse
+            Remove-Item -LiteralPath $Linked -Recurse -Force
+            $LinkType = if ($IsWindows -and $Component -in @('agents', 'assets')) { 'Junction' } else { 'SymbolicLink' }
+            New-Item -ItemType $LinkType -Path $Linked -Target $Target | Out-Null
+            $Sentinel = Join-Path $ProjectFixture '.codex/skills/autonomous-maintainer/SKILL.md'
+            [IO.File]::WriteAllText($Sentinel, 'destination sentinel')
+            $Before = @(Get-ChildItem -LiteralPath $External -Recurse -File | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash })
+            foreach ($Mode in @('force', 'normal', 'dry')) {
+                [string[]]$Extra = if ($Mode -eq 'force') { @('-Force') } elseif ($Mode -eq 'dry') { @('-DryRun') } else { @() }
+                $Output = & pwsh -NoLogo -NoProfile -NonInteractive -File (Join-Path $Fixture 'install.ps1') -Variant $Variant -Scope project -ProjectDir $ProjectFixture @Extra 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0 -or $Output -notmatch '(?i)(source.*(symbolic.link|reparse.point)|(symbolic.link|reparse.point).*source)') {
+                    throw "Expected linked source rejection: $Name ($Mode): $Output"
+                }
+                if ([IO.File]::ReadAllText($Sentinel) -ne 'destination sentinel' -or @(Get-ChildItem -LiteralPath (Join-Path $ProjectFixture '.codex') -Recurse -File).Count -ne 1) {
+                    throw "Destination changed for linked source: $Name ($Mode)"
+                }
+                $After = @(Get-ChildItem -LiteralPath $External -Recurse -File | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash })
+                if (Compare-Object $Before $After) { throw "External target changed: $Name" }
+            }
+        }
+    }
+
     # -Variant both fails fast when one variant cannot be installed, leaving
     # the earlier variant's result intact.
     $PartialProject = Join-Path $Temp 'partial-project'
