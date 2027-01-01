@@ -367,7 +367,7 @@ for source_variant in omx standalone; do
     variant=omx
     if [[ "$source_variant" == standalone ]]; then source="$fixture/standalone"; variant=both; fi
     cp -R "$source/$component" "$external/target"
-    rm -rf "$source/$component"
+    rm -rf "${source:?}/${component:?}"
     ln -s "$external/target" "$source/$component"
     printf 'destination sentinel\n' > "$project/.codex/skills/autonomous-maintainer/SKILL.md"
     cp -R "$external" "$fixture-external-expected"
