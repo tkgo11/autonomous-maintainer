@@ -84,6 +84,15 @@ def tracked_paths() -> list[str]:
 
     for rel in paths:
         path = ROOT / rel
+        parent = ROOT
+        for component in Path(rel).parts[:-1]:
+            parent = parent / component
+            if parent.is_symlink():
+                fail(f"tracked path {rel} has a symlinked parent directory: {parent.relative_to(ROOT)}; replace it with a real directory")
+            try:
+                parent.resolve().relative_to(ROOT)
+            except ValueError:
+                fail(f"tracked path {rel} has a parent directory outside the repository: {parent}; restore it inside {ROOT}")
         if path.is_symlink():
             fail(f"tracked symbolic links are not supported by the package manifest: {rel}")
         if not path.is_file():
