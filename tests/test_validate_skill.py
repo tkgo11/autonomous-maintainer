@@ -63,6 +63,35 @@ class FrontmatterTests(unittest.TestCase):
         result = self.run_validator(content)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_invisible_characters_rejected_with_location(self):
+        codes = list(range(0x20)) + list(range(0x7F, 0xA0))
+        codes += [0xAD, 0x180E, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF]
+        codes += list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A))
+        for code in codes:
+            if code in (9, 10):
+                continue
+            with self.subTest(code=f"U+{code:04X}"):
+                result = self.run_validator(SOURCE + "\ntext " + chr(code) + " end\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{self.path}:{SOURCE.count(chr(10)) + 2}:", result.stderr)
+                self.assertIn(f"U+{code:04X}", result.stderr)
+
+    def test_metadata_and_asset_characters_rejected(self):
+        for relative in ("agents/openai.yaml", "assets/icon.svg"):
+            with self.subTest(path=relative):
+                path = self.directory / relative
+                original = path.read_text(encoding="utf-8")
+                path.write_text(original + "\n\u202e", encoding="utf-8")
+                result = self.run_validator(SOURCE)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{path}:{original.count(chr(10)) + 2}:", result.stderr)
+                self.assertIn("U+202E", result.stderr)
+                path.write_text(original, encoding="utf-8")
+
+    def test_korean_emoji_tabs_and_newlines_allowed(self):
+        result = self.run_validator(SOURCE + "\n한국어 😀\t정상\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

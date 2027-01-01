@@ -87,6 +87,24 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def reject_invisible_characters(text: str, path: Path) -> None:
+    """Reject controls that can conceal or reorder instruction text."""
+    line = 1
+    for char in text:
+        code = ord(char)
+        if (
+            (code < 0x20 and code not in (0x09, 0x0A))
+            or 0x7F <= code <= 0x9F
+            or code in (0x00AD, 0x180E, 0x2060, 0xFEFF)
+            or 0x200B <= code <= 0x200D
+            or 0x202A <= code <= 0x202E
+            or 0x2066 <= code <= 0x2069
+        ):
+            fail(f"{path}:{line}: prohibited invisible character U+{code:04X}")
+        if char == "\n":
+            line += 1
+
+
 def parse_frontmatter(text: str, path: Path) -> dict[str, str]:
     def error(line: int, message: str) -> None:
         fail(f"{path}:{line}: {message}")
@@ -140,13 +158,14 @@ def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
         fail(f"missing or unreadable Codex metadata {metadata_path}: {exc}")
 
     if raw.startswith(b"\xef\xbb\xbf"):
-        fail(f"{metadata_path}: UTF-8 BOM is not allowed")
+        fail(f"{metadata_path}:1: UTF-8 BOM U+FEFF is not allowed")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         fail(f"{metadata_path}: not valid UTF-8: {exc}")
     if "\r\n" in text:
-        fail(f"{metadata_path}: use LF line endings")
+        fail(f"{metadata_path}:{text[:text.index(chr(13) + chr(10))].count(chr(10)) + 1}: use LF line endings (U+000D)")
+    reject_invisible_characters(text, metadata_path)
     if "\t" in text:
         fail(f"{metadata_path}: tabs are not allowed")
 
@@ -212,9 +231,10 @@ def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
             fail(f"{metadata_path}: referenced asset does not exist: {value}")
         if asset_path.suffix.lower() == ".svg":
             try:
-                asset_text = asset_path.read_text(encoding="utf-8")
+                asset_text = asset_path.read_bytes().decode("utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 fail(f"{asset_path}: unreadable SVG: {exc}")
+            reject_invisible_characters(asset_text, asset_path)
             if "<svg" not in asset_text or "</svg>" not in asset_text:
                 fail(f"{asset_path}: malformed SVG asset")
 
@@ -234,14 +254,15 @@ def validate(path: Path) -> None:
         fail(f"cannot read {path}: {exc}")
 
     if raw.startswith(b"\xef\xbb\xbf"):
-        fail(f"{path}:1: UTF-8 BOM is not allowed before frontmatter")
+        fail(f"{path}:1: UTF-8 BOM U+FEFF is not allowed before frontmatter")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         fail(f"{path}:{raw[:exc.start].count(bytes([10])) + 1}: file is not valid UTF-8: {exc}")
     if "\r\n" in text:
-        fail(f"{path}:{text[:text.index(chr(13) + chr(10))].count(chr(10)) + 1}: use LF line endings")
+        fail(f"{path}:{text[:text.index(chr(13) + chr(10))].count(chr(10)) + 1}: use LF line endings (U+000D)")
 
+    reject_invisible_characters(text, path)
     frontmatter = parse_frontmatter(text, path)
     unexpected_keys = sorted(set(frontmatter) - {"name", "description"})
     if unexpected_keys:
