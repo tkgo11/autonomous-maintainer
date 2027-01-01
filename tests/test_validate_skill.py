@@ -58,6 +58,36 @@ class FrontmatterTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
 
+    def test_fenced_headings_do_not_change_structure(self):
+        content = SOURCE + "\n```markdown\n# Autonomous Maintainer\n## 4. Fake\n---\n```\n"
+        result = self.run_validator(content)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_required_section_inside_fence_is_rejected(self):
+        content = SOURCE.replace("## 4. ", "```\n## 4. ", 1)
+        content = content.replace("## 5. ", "```\n## 5. ", 1)
+        result = self.run_validator(content)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("numbered sections", result.stderr)
+
+    def test_unclosed_fence_is_rejected(self):
+        content = SOURCE + "\n   ````python\n```\n~~~\n"
+        result = self.run_validator(content)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("unclosed fenced code block", result.stderr)
+        self.assertIn(f"{self.path}:{len(SOURCE.splitlines()) + 2}:", result.stderr)
+
+    def test_tilde_fence_and_longer_closer(self):
+        content = SOURCE + "\n  ~~~~markdown\n## 99. Fake\n---\n~~~\n  ~~~~~  \n"
+        result = self.run_validator(content)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fence_closer_cannot_have_trailing_text(self):
+        content = SOURCE + "\n```\n``` still inside\n"
+        result = self.run_validator(content)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("unclosed fenced code block", result.stderr)
+
     def test_invalid_metadata_structure(self):
         metadata_path = self.directory / "agents/openai.yaml"
         original = metadata_path.read_text(encoding="utf-8")

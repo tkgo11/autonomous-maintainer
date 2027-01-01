@@ -132,6 +132,30 @@ def parse_frontmatter(text: str, path: Path) -> dict[str, str]:
     return result
 
 
+def structural_text(text: str, path: Path) -> str:
+    """Mask fenced body lines while preserving line boundaries for structural checks."""
+    lines = text.splitlines(keepends=True)
+    frontmatter_end = next(i for i in range(1, len(lines)) if lines[i].rstrip("\n") == "---")
+    fence_char = None
+    fence_length = 0
+    fence_line = 0
+    for i in range(frontmatter_end + 1, len(lines)):
+        line = lines[i].rstrip("\n")
+        if fence_char is None:
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            if not opening:
+                continue
+            fence = opening.group(1)
+            fence_char, fence_length, fence_line = fence[0], len(fence), i + 1
+        elif re.fullmatch(r" {0,3}" + re.escape(fence_char) +
+                          "{" + str(fence_length) + r",}[ \t]*", line):
+            fence_char = None
+        lines[i] = "\n" if lines[i].endswith("\n") else ""
+    if fence_char is not None:
+        fail(f"{path}:{fence_line}: unclosed fenced code block")
+    return "".join(lines)
+
+
 def validate_package_path(skill_dir: Path, relative_path: Path) -> Path:
     """Reject symlinks and paths resolving outside the skill package."""
     path = skill_dir
@@ -281,13 +305,14 @@ def validate(path: Path) -> None:
     if not frontmatter.get("description", "").strip():
         fail("frontmatter description must not be empty")
 
+    structure = structural_text(text, path)
     spec = SKILL_SPECS[name]
     title = spec["title"]
-    if len(re.findall(rf"(?m)^# {re.escape(title)}\s*$", text)) != 1:
+    if len(re.findall(rf"(?m)^# {re.escape(title)}\s*$", structure)) != 1:
         fail(f"{path}:1: expected exactly one '# {title}' title")
 
     section_numbers = [
-        int(number) for number in re.findall(r"(?m)^##\s+(\d+)\.\s+", text)
+        int(number) for number in re.findall(r"(?m)^##\s+(\d+)\.\s+", structure)
     ]
     if section_numbers != spec["sections"]:
         fail(f"numbered sections do not match contract: {section_numbers}")
@@ -295,11 +320,9 @@ def validate(path: Path) -> None:
     line_count = len(text.splitlines())
     if line_count > spec["max_lines"]:
         fail(f"{name} exceeds {spec['max_lines']} lines: {line_count}")
-    if len(re.findall(r"(?m)^```", text)) % 2:
-        fail("unbalanced fenced code blocks")
 
     invocation_match = re.search(
-        r"(?ms)^## 3\. Invocation Contract\s*(.*?)(?=^## 4\.)", text
+        r"(?ms)^## 3\. Invocation Contract\s*(.*?)(?=^## 4\.)", structure
     )
     if not invocation_match:
         fail("missing Invocation Contract section")
