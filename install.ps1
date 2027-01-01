@@ -186,6 +186,21 @@ function Test-IsRegularFile {
 }
 
 $VariantsToInstall = if ($Variant -eq 'both') { @('omx', 'standalone') } else { @($Variant) }
+# Check every selected source before validation or any destination changes.
+foreach ($V in $VariantsToInstall) {
+    $SourceDir = if ($V -eq 'standalone') { Join-Path $ScriptDir 'standalone' } else { $ScriptDir }
+    $SourcePaths = @()
+    if ($V -eq 'standalone') { $SourcePaths += $SourceDir }
+    foreach ($Rel in @('SKILL.md', 'agents', 'assets', 'agents/openai.yaml', 'assets/icon.svg')) {
+        $SourcePaths += Join-Path $SourceDir $Rel
+    }
+    foreach ($Candidate in $SourcePaths) {
+        $Item = Get-Item -LiteralPath $Candidate -Force -ErrorAction SilentlyContinue
+        if ($null -ne $Item -and ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing symbolic-link/reparse-point source path: $Candidate"
+        }
+    }
+}
 foreach ($V in $VariantsToInstall) {
     Install-SkillVariant -V $V
 }
