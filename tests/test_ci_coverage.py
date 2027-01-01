@@ -181,18 +181,12 @@ class CoverageTest(unittest.TestCase):
         referenced = set(re.findall(r'\bmake\s+([a-z][\w-]*)', '\n'.join(a or b for a, b in code)))
         self.assertEqual([], sorted(referenced - self.targets.keys()))
 
-    def test_report_unpinned_actions(self):
-        unpinned = []
-        for path in sorted((ROOT / '.github/workflows').glob('*.y*ml')):
-            for number, line in enumerate(path.read_text().splitlines(), 1):
-                match = re.match(r'^\s*(?:-\s*)?uses:\s*["\']?([^\s"\'#]+)', line)
-                if not match:
-                    continue
-                action = match.group(1)
-                if not re.search(r'@[0-9a-fA-F]{40}$', action):
-                    unpinned.append(f'{path.relative_to(ROOT)}:{number}: {action}')
-        for action in unpinned:
-            print(f'WARNING: workflow action is not pinned to a full commit SHA: {action}', flush=True)
+    def test_workflow_pinning_runs_in_make_and_ci(self):
+        path = 'tests/test_workflow_pinning.py'
+        for name, commands in (('make test', self.make_commands), ('CI', self.ci_commands)):
+            with self.subTest(runner=name):
+                self.assertTrue(any(invokes(command, path) for command in commands),
+                                f'{path} missing from {name}')
 
 
 if __name__ == '__main__':
