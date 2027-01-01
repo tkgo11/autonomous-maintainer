@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline command-line regression tests for the supported frontmatter subset."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -93,6 +94,47 @@ class FrontmatterTests(unittest.TestCase):
                 asset.write_text(content, encoding="utf-8")
                 result = self.run_validator(SOURCE)
                 self.assertEqual(result.returncode, 0, result.stderr)
+    def test_metadata_and_asset_symlinks_are_rejected(self):
+        with tempfile.TemporaryDirectory() as outside:
+            outside = Path(outside)
+            for component in ("agents", "agents/openai.yaml", "assets", "assets/nested"):
+                with self.subTest(component=component):
+                    for name in ("agents", "assets"):
+                        path = self.directory / name
+                        if path.is_symlink():
+                            path.unlink()
+                        else:
+                            shutil.rmtree(path)
+                    shutil.copytree(ROOT / "agents", self.directory / "agents")
+                    shutil.copytree(ROOT / "assets", self.directory / "assets")
+                    target = self.directory / component
+                    sentinel = outside / component.replace("/", "_")
+                    if component == "agents":
+                        shutil.copytree(target, sentinel)
+                        shutil.rmtree(target)
+                        target.symlink_to(sentinel, target_is_directory=True)
+                    elif component == "agents/openai.yaml":
+                        shutil.copy2(target, sentinel)
+                        target.unlink()
+                        target.symlink_to(sentinel)
+                    elif component == "assets":
+                        shutil.copytree(target, sentinel)
+                        shutil.rmtree(target)
+                        target.symlink_to(sentinel, target_is_directory=True)
+                    else:
+                        sentinel.mkdir()
+                        shutil.copy2(next((ROOT / "assets").glob("*.svg")), sentinel / "icon.svg")
+                        target.symlink_to(sentinel, target_is_directory=True)
+                        metadata = self.directory / "agents/openai.yaml"
+                        text = metadata.read_text(encoding="utf-8")
+                        text = re.sub(r'(?m)^(  icon_small: ").*?("\s*)$',
+                                      r'\1./assets/nested/icon.svg\2', text)
+                        metadata.write_text(text, encoding="utf-8")
+                    result = self.run_validator(SOURCE)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("symlink", result.stderr.lower())
+                    self.assertIn(component, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

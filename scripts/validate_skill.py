@@ -132,9 +132,26 @@ def parse_frontmatter(text: str, path: Path) -> dict[str, str]:
     return result
 
 
+def validate_package_path(skill_dir: Path, relative_path: Path) -> Path:
+    """Reject symlinks and paths resolving outside the skill package."""
+    path = skill_dir
+    try:
+        for component in relative_path.parts:
+            path = path / component
+            if path.is_symlink():
+                fail(f"{path}: symlink is not allowed in metadata or asset paths")
+        resolved_root = skill_dir.resolve()
+        resolved_path = path.resolve()
+        if not resolved_path.is_relative_to(resolved_root):
+            fail(f"{path}: resolved path is outside skill directory {skill_dir}")
+    except (OSError, RuntimeError, ValueError) as exc:
+        fail(f"{path}: cannot validate package path: {exc}")
+    return path
+
+
 def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
     skill_dir = skill_path.parent
-    metadata_path = skill_dir / "agents" / "openai.yaml"
+    metadata_path = validate_package_path(skill_dir, Path("agents/openai.yaml"))
     try:
         raw = metadata_path.read_bytes()
     except OSError as exc:
@@ -208,8 +225,8 @@ def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
     for key, value in (("icon_small", icon_small), ("icon_large", icon_large)):
         if not value.startswith("./assets/") or ".." in Path(value).parts:
             fail(f"{metadata_path}: {key} must be a safe ./assets/... path")
-        asset_path = skill_dir / value[2:]
-        if asset_path.is_symlink() or not asset_path.is_file():
+        asset_path = validate_package_path(skill_dir, Path(value[2:]))
+        if not asset_path.is_file():
             fail(f"{metadata_path}: referenced asset does not exist: {value}")
         if asset_path.suffix.lower() == ".svg":
             try:
