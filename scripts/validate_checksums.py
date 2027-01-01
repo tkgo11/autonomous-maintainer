@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +103,34 @@ def render(paths: list[str]) -> str:
     return "".join(f"{digest(ROOT / rel)}  ./{rel}\n" for rel in paths)
 
 
+def write_manifest(content: str) -> None:
+    temporary = None
+    try:
+        if MANIFEST.is_symlink():
+            fail("CHECKSUMS.txt must not be a symbolic link")
+        if MANIFEST.exists():
+            mode = stat.S_IMODE(MANIFEST.stat().st_mode)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=MANIFEST.parent,
+            prefix=".CHECKSUMS.txt.", delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(content)
+        temporary.chmod(mode)
+        if MANIFEST.is_symlink():
+            fail("CHECKSUMS.txt must not be a symbolic link")
+        os.replace(temporary, MANIFEST)
+    except OSError as exc:
+        fail(f"cannot write CHECKSUMS.txt: {exc}")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def check(paths: list[str]) -> None:
     try:
         lines = MANIFEST.read_text(encoding="utf-8").splitlines()
@@ -152,7 +183,7 @@ def main() -> None:
 
     paths = tracked_paths()
     if args.write:
-        MANIFEST.write_text(render(paths), encoding="utf-8", newline="\n")
+        write_manifest(render(paths))
         print(f"wrote: {MANIFEST} ({len(paths)} files)")
     else:
         check(paths)
