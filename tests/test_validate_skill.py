@@ -63,6 +63,37 @@ class FrontmatterTests(unittest.TestCase):
         result = self.run_validator(content)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_invalid_svg_assets(self):
+        asset = self.directory / "assets/icon.svg"
+        cases = {
+            "malformed XML": ('<svg><path bad="&"/></svg>', "XML"),
+            "mismatched tags": ("<svg><path></svg>", "XML"),
+            "wrong root": ("<html><svg></svg></html>", "root"),
+            "wrong namespace": ('<svg xmlns="urn:other"></svg>', "root"),
+            "incomplete document": ("<svg><path/>", "XML"),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label=label):
+                asset.write_text(content, encoding="utf-8")
+                result = self.run_validator(SOURCE)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(str(asset), result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                if message == "XML":
+                    self.assertRegex(result.stderr, r"line \d+, column \d+")
+
+    def test_valid_svg_assets(self):
+        asset = self.directory / "assets/icon.svg"
+        for content in ('<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>',
+                        '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                        '<svg><path/></svg>',
+                        '<s:svg xmlns:s="http://www.w3.org/2000/svg"/>'):
+            with self.subTest(content=content):
+                asset.write_text(content, encoding="utf-8")
+                result = self.run_validator(SOURCE)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
