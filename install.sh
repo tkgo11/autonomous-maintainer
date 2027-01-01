@@ -92,6 +92,18 @@ if [[ "$SCOPE" == "project" ]]; then
 fi
 [[ ! -L "$TARGET_ROOT" ]] || fail "refusing symbolic-link skills directory: $TARGET_ROOT"
 
+# Check every selected source before validation or any destination changes.
+for variant in "${VARIANTS[@]}"; do
+  source_dir="$SCRIPT_DIR"
+  if [[ "$variant" == standalone ]]; then
+    source_dir="$SCRIPT_DIR/standalone"
+    [[ ! -L "$source_dir" ]] || fail "refusing symbolic-link source directory: $source_dir"
+  fi
+  for rel in SKILL.md agents assets agents/openai.yaml assets/icon.svg; do
+    [[ ! -L "$source_dir/$rel" ]] || fail "refusing symbolic-link source path: $source_dir/$rel"
+  done
+done
+
 tmp_file=""
 INSTALLED_ANY=0
 cleanup() {

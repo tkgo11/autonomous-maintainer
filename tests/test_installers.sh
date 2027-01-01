@@ -353,6 +353,39 @@ if timeout 30 bash "$ROOT/install.sh" --scope project --project-dir "$TMP/fifo-p
 fi
 [[ -p "$FIFO_DIR/SKILL.md" ]]
 
+# Reject linked source components before touching either destination, including in both mode.
+for source_variant in omx standalone; do
+  for component in SKILL.md agents assets agents/openai.yaml assets/icon.svg; do
+    fixture="$TMP/source-$source_variant-${component//\//-}"
+    project="$fixture-project"
+    external="$fixture-external"
+    mkdir -p "$fixture" "$project/.codex/skills/autonomous-maintainer" "$external"
+    cp "$ROOT/install.sh" "$fixture/"
+    cp -R "$ROOT/scripts" "$ROOT/agents" "$ROOT/assets" "$ROOT/standalone" "$fixture/"
+    cp "$ROOT/SKILL.md" "$fixture/"
+    source="$fixture"
+    variant=omx
+    if [[ "$source_variant" == standalone ]]; then source="$fixture/standalone"; variant=both; fi
+    cp -R "$source/$component" "$external/target"
+    rm -rf "${source:?}/${component:?}"
+    ln -s "$external/target" "$source/$component"
+    printf 'destination sentinel\n' > "$project/.codex/skills/autonomous-maintainer/SKILL.md"
+    cp -R "$external" "$fixture-external-expected"
+    for mode in force normal dry; do
+      args=()
+      [[ "$mode" != force ]] || args+=(--force)
+      [[ "$mode" != dry ]] || args+=(--dry-run)
+      if bash "$fixture/install.sh" --variant "$variant" --scope project --project-dir "$project" "${args[@]}" >"$fixture.log" 2>&1; then
+        echo "expected linked source rejection: $source_variant/$component ($mode)" >&2; exit 1
+      fi
+      grep -qi 'symbolic.link.*source\|source.*symbolic.link' "$fixture.log"
+      [[ "$(cat "$project/.codex/skills/autonomous-maintainer/SKILL.md")" == 'destination sentinel' ]]
+      [[ "$(find "$project/.codex" -type f | wc -l)" -eq 1 ]]
+      diff -r "$external" "$fixture-external-expected"
+    done
+  done
+done
+
 # --variant both fails fast when one variant cannot be installed, leaving
 # the earlier variant's result intact.
 PARTIAL_PROJECT="$TMP/partial-project"

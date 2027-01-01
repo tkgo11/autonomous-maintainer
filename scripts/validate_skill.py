@@ -168,45 +168,60 @@ def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
     if "\t" in text:
         fail(f"{metadata_path}: tabs are not allowed")
 
-    lines = text.splitlines()
+    # Only the two mappings and scalar forms used by the maintained metadata
+    # are supported. Consume every line so stray or malformed YAML cannot hide
+    # alongside the fields we inspect below.
+    sections: dict[str, dict[str, str]] = {}
+    section = None
+    allowed = {
+        "interface": {"display_name", "short_description", "icon_small", "icon_large", "default_prompt"},
+        "policy": {"allow_implicit_invocation"},
+    }
+    for line_no, line in enumerate(text.split("\n"), 1):
+        if any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in line):
+            fail(f"{metadata_path}:{line_no}: control characters are not allowed")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        top = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_-]*):", line)
+        if top:
+            section = top.group(1)
+            if section not in allowed:
+                fail(f"{metadata_path}:{line_no}: unsupported mapping: {section}")
+            if section in sections:
+                fail(f"{metadata_path}:{line_no}: duplicate top-level key: {section}")
+            sections[section] = {}
+            continue
+        entry = re.fullmatch(r"  ([A-Za-z_][A-Za-z0-9_-]*): (.+)", line)
+        if not entry or section is None:
+            fail(f"{metadata_path}:{line_no}: malformed or unsupported metadata mapping")
+        key, token = entry.groups()
+        if key not in allowed[section]:
+            fail(f"{metadata_path}:{line_no}: unsupported key under {section}: {key}")
+        if key in sections[section]:
+            fail(f"{metadata_path}:{line_no}: duplicate key under {section}: {key}")
+        if section == "interface":
+            # Escapes and embedded quotes are outside the supported subset.
+            if not re.fullmatch(r'"[^"\\\x00-\x1f\x7f]*"', token):
+                fail(f"{metadata_path}:{line_no}: {key} must be a quoted string without escapes")
+            value = token[1:-1]
+        else:
+            if token not in {"true", "false"}:
+                fail(f"{metadata_path}:{line_no}: policy.{key} must be true or false")
+            value = token
+        sections[section][key] = value
 
-    top_level: dict[str, int] = {}
-    for index, line in enumerate(lines):
-        key_match = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s|$)", line)
-        if key_match:
-            key = key_match.group(1)
-            if key in top_level:
-                fail(f"{metadata_path}: duplicate top-level key: {key}")
-            top_level[key] = index
+    for name, keys in allowed.items():
+        if name not in sections:
+            fail(f"{metadata_path}: missing {name} mapping")
+        for key in sorted(keys - sections[name].keys()):
+            fail(f"{metadata_path}: missing {name}.{key}")
 
-    def section_lines(key: str) -> list[str]:
-        if key not in top_level:
-            fail(f"{metadata_path}: missing {key} mapping")
-        start = top_level[key] + 1
-        end = min((i for k, i in top_level.items() if i > top_level[key]), default=len(lines))
-        return lines[start:end]
-
-    interface_lines = section_lines("interface")
-    policy_lines = section_lines("policy")
-
-    def quoted_scalar(key: str) -> str:
-        prefix = f"  {key}: "
-        values = [line[len(prefix):] for line in interface_lines if line.startswith(prefix)]
-        if len(values) != 1:
-            fail(f"{metadata_path}: expected one {key} value under interface")
-        token = values[0]
-        if len(token) < 2 or token[0] != '"' or token[-1] != '"':
-            fail(f"{metadata_path}: {key} must be a quoted string")
-        value = token[1:-1]
-        if '"' in value:
-            fail(f"{metadata_path}: embedded quotes are not supported in {key}")
-        return value
-
-    display_name = quoted_scalar("display_name")
-    short_description = quoted_scalar("short_description")
-    icon_small = quoted_scalar("icon_small")
-    icon_large = quoted_scalar("icon_large")
-    default_prompt = quoted_scalar("default_prompt")
+    interface = sections["interface"]
+    display_name = interface["display_name"]
+    short_description = interface["short_description"]
+    icon_small = interface["icon_small"]
+    icon_large = interface["icon_large"]
+    default_prompt = interface["default_prompt"]
 
     if not display_name.strip():
         fail(f"{metadata_path}: display_name must not be empty")
@@ -239,14 +254,6 @@ def validate_openai_metadata(skill_path: Path, skill_name: str) -> None:
                 fail(f"{asset_path}: malformed SVG XML: {exc}")
             if root.tag not in {"svg", "{http://www.w3.org/2000/svg}svg"}:
                 fail(f"{asset_path}: SVG root element must be svg in the SVG namespace or unqualified")
-
-    policy_prefix = "  allow_implicit_invocation: "
-    policies = [line[len(policy_prefix):] for line in policy_lines if line.startswith(policy_prefix)]
-    if len(policies) != 1 or policies[0] not in {"true", "false"}:
-        fail(
-            f"{metadata_path}: policy.allow_implicit_invocation must be "
-            "present exactly once as true or false"
-        )
 
 
 def validate(path: Path) -> None:
