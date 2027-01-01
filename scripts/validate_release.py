@@ -17,6 +17,23 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def validate_release_path(root: Path, path: Path) -> None:
+    """Reject links and paths outside root before checking or reading a file."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        fail(f"release file outside repository root: {path}")
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            fail(f"symbolic link in release file path: {current}")
+    if not path.resolve().is_relative_to(root):
+        fail(f"release file outside repository root: {path}")
+    if not path.is_file():
+        fail(f"missing required release file: {path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -31,8 +48,7 @@ def main() -> None:
     changelog = root / "CHANGELOG.md"
     readme = root / "README.md"
     for path in (version_file, changelog, readme):
-        if not path.is_file():
-            fail(f"missing required release file: {path}")
+        validate_release_path(root, path)
 
     version = version_file.read_text(encoding="utf-8").strip()
     if not VERSION_RE.fullmatch(version):
